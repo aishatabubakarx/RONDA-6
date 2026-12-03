@@ -3,46 +3,57 @@ name: Render business stills
 on:
   workflow_dispatch:
     inputs:
-      width:   { description: "Width",   default: "1920" }
-      height:  { description: "Height",  default: "1080" }
-      samples: { description: "Cycles samples (lower = faster)", default: "128" }
-      res:     { description: "Poly Haven texture resolution (1k/2k/4k)", default: "2k" }
-      shard_size: { description: "Shots per job", default: "10" }
-
-env:
-  BLENDER_VERSION: "4.2.3"
-  BLENDER_SERIES: "4.2"
+      width:
+        description: "Width in px"
+        default: "1920"
+      height:
+        description: "Height in px"
+        default: "1080"
+      samples:
+        description: "Cycles samples (more = cleaner, slower)"
+        default: "128"
+      texture_res:
+        description: "Poly Haven texture/HDRI resolution (1k, 2k, 4k)"
+        default: "2k"
+      shard_size:
+        description: "Shots per job (10 jobs x 10 = 100 shots)"
+        default: "10"
 
 jobs:
   render:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 340
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]   # 10 jobs x 10 shots = 100
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@v4
 
-      - name: System libraries for headless Blender
+      - name: Install Blender dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1 xz-utils
+          sudo apt-get install -y libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libxkbcommon0 libsm6 xz-utils
 
-      - name: Cache Blender
-        id: blender-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/blender
-          key: blender-${{ env.BLENDER_VERSION }}
-
-      - name: Download Blender
-        if: steps.blender-cache.outputs.cache-hit != 'true'
+      - name: Download Blender 4.2 LTS
         run: |
-          mkdir -p ~/blender
-          curl -L --retry 3 -o blender.tar.xz \
-            "https://download.blender.org/release/Blender${BLENDER_SERIES}/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
-          tar -xf blender.tar.xz -C ~/blender --strip-components=1
+          FILE="blender-4.2.3-linux-x64.tar.xz"
+          for BASE in \
+            "https://download.blender.org/release/Blender4.2" \
+            "https://mirrors.ocf.berkeley.edu/blender/release/Blender4.2" \
+            "https://ftp.nluug.nl/pub/graphics/blender/release/Blender4.2"
+          do
+            echo "Trying $BASE"
+            rm -f blender.tar.xz
+            curl -fL --retry 3 -A "Mozilla/5.0" -o blender.tar.xz "$BASE/$FILE" || continue
+            SIZE=$(stat -c%s blender.tar.xz)
+            echo "Downloaded $SIZE bytes"
+            if [ "$SIZE" -gt 100000000 ]; then
+              mkdir -p blender
+              tar -xf blender.tar.xz -C blender --strip-components=1 && break
+            fi
+          done
+          ./blender/blender --version
 
       - name: Cache Poly Haven assets
         uses: actions/cache@v4
@@ -54,14 +65,16 @@ jobs:
 
       - name: Render shots
         run: |
-          SIZE=${{ inputs.shard_size || '10' }}
+          SIZE="${{ inputs.shard_size }}"
           START=$(( ${{ matrix.shard }} * SIZE + 1 ))
           END=$(( START + SIZE - 1 ))
           echo "Rendering shots $START..$END"
-          ~/blender/blender -b -P render_batch.py -- \
-            --start $START --end $END \
-            --width ${{ inputs.width || '1920' }} --height ${{ inputs.height || '1080' }} \
-            --samples ${{ inputs.samples || '128' }} --res ${{ inputs.res || '2k' }} \
+          ./blender/blender -b -noaudio -P render_batch.py -- \
+            --start "$START" --end "$END" \
+            --width "${{ inputs.width }}" \
+            --height "${{ inputs.height }}" \
+            --samples "${{ inputs.samples }}" \
+            --res "${{ inputs.texture_res }}" \
             --out renders
 
       - name: Upload renders
@@ -76,7 +89,7 @@ jobs:
   merge:
     needs: render
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/upload-artifact/merge@v4
         with:
