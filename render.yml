@@ -1,0 +1,56 @@
+name: Render city
+
+on:
+  workflow_dispatch:
+    inputs:
+      width:
+        description: "Width in px"
+        default: "1920"
+      height:
+        description: "Height in px"
+        default: "1080"
+      samples:
+        description: "Cycles samples (more = cleaner, slower)"
+        default: "96"
+      texture_res:
+        description: "Texture/HDRI resolution (1k, 2k, 4k)"
+        default: "2k"
+      hdri:
+        description: "Optional Poly Haven HDRI id (leave empty for default)"
+        default: ""
+      hdri_rotation:
+        description: "Sky rotation in degrees (moves the sun)"
+        default: "0"
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blender dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libxkbcommon0 libsm6 xz-utils
+
+      - name: Download Blender 4.2 LTS
+        run: |
+          curl -L -o blender.tar.xz https://download.blender.org/release/Blender4.2/blender-4.2.3-linux-x64.tar.xz
+          mkdir blender && tar -xf blender.tar.xz -C blender --strip-components=1
+
+      - name: Build scene and render
+        run: |
+          ./blender/blender -b -noaudio -P build_city.py -- \
+            --out render/city.png \
+            --width "${{ inputs.width }}" \
+            --height "${{ inputs.height }}" \
+            --samples "${{ inputs.samples }}" \
+            --res "${{ inputs.texture_res }}" \
+            --hdri "${{ inputs.hdri }}" \
+            --hdri-rot "${{ inputs.hdri_rotation }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: city-render
+          path: render/
